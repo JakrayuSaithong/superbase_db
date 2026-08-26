@@ -1,0 +1,29 @@
+# --- secrets (ห้ามขึ้น github) ---
+.env
+.env.*
+!.env.example
+*.old
+
+# --- runtime data ---
+volumes/db/data
+volumes/storage
+volumes/snippets
+
+# --- per-deployment state ---
+.supabase-version
+docker-compose.override.yml
+backups
+test.http
+
+# --- edge functions: ขึ้นแค่ตัวอย่างที่ upstream ให้มา ---
+volumes/functions/**
+!volumes/functions/deno.json*
+!volumes/functions/main/
+volumes/functions/main/**
+!volumes/functions/main/index.ts
+!volumes/functions/hello/
+volumes/functions/hello/**
+!volumes/functions/hello/index.ts
+
+# --- os ---
+.DS_Store
