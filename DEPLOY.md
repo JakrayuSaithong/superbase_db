@@ -8,10 +8,11 @@ REST, Realtime, Storage, Functions, Supavisor pooler). ไม่มีการ�
 
 | อะไร | Host port | หมายเหตุ |
 |---|---|---|
-| API gateway (Envoy) | `127.0.0.1:18000` | loopback เท่านั้น — host nginx เป็นทางเข้าเดียว |
+| API gateway (Envoy) | `127.0.0.1:18000` | loopback เท่านั้น — เข้าได้ผ่าน nginx |
 | Postgres (Supavisor session) | `54329` | LAN, ใช้แทน 5432 (Postgres ใน container ก็ใช้ 54329) |
 | Postgres (Supavisor transaction) | `54330` | LAN, ใช้แทน 6543 |
-| Public HTTP | `18080` (host nginx) | http://172.16.0.132:18080 |
+| API (host nginx) | `18080` | http://172.16.0.132:18080 — reverse proxy, API paths เท่านั้น |
+| Studio dashboard | `13000` | http://172.16.0.132:13000 — ต่อตรง ไม่ผ่าน proxy |
 
 ## Deploy
 
@@ -47,7 +48,7 @@ sudo setsebool -P httpd_can_network_connect 1
 
 ## เข้าใช้งาน
 
-- Studio / API: http://172.16.0.132:18080 (basic auth: `DASHBOARD_USERNAME` / `DASHBOARD_PASSWORD` ใน `.env`)
+- Studio: http://172.16.0.132:13000 — **ไม่มี auth** (ดู Firewall ด้านล่าง)
 - REST: `http://172.16.0.132:18080/rest/v1/...`
 - Auth: `http://172.16.0.132:18080/auth/v1/...`
 - Realtime: `ws://172.16.0.132:18080/realtime/v1/websocket`
@@ -67,9 +68,80 @@ postgres://postgres.local:<POSTGRES_PASSWORD>@172.16.0.132:54330/postgres   # tr
 ```
 (`local` = `POOLER_TENANT_ID`)
 
+## หน้าบ้าน (frontend)
+
+CORS เปิดกว้าง (`allow_origin: .*`) — เรียกจาก origin ไหนก็ได้ ไม่ต้องตั้งอะไรเพิ่ม
+
+### supabase-js
+
+```sh
+npm i @supabase/supabase-js
+```
+
+```js
+import { createClient } from '@supabase/supabase-js'
+
+// ค่าจริงอยู่ใน .env บน server (ANON_KEY) — อย่า commit
+const supabase = createClient(
+  import.meta.env.VITE_SUPABASE_URL,   // http://172.16.0.132:18080
+  import.meta.env.VITE_SUPABASE_ANON_KEY
+)
+
+const { data, error } = await supabase.from('todos').select('*')
+```
+
+`.env` ของหน้าบ้าน:
+```
+VITE_SUPABASE_URL=http://172.16.0.132:18080
+VITE_SUPABASE_ANON_KEY=<ANON_KEY จาก .env บน server>
+```
+
+### เรียกตรงด้วย fetch / curl
+
+```sh
+# REST
+curl "http://172.16.0.132:18080/rest/v1/todos?select=*" \
+  -H "apikey: $ANON_KEY" -H "Authorization: Bearer $ANON_KEY"
+
+# Auth: signup
+curl -X POST "http://172.16.0.132:18080/auth/v1/signup" \
+  -H "apikey: $ANON_KEY" -H "Content-Type: application/json" \
+  -d '{"email":"a@b.com","password":"secret123"}'
+
+# Edge function
+curl "http://172.16.0.132:18080/functions/v1/hello" \
+  -H "Authorization: Bearer $ANON_KEY"
+```
+
+ทุก request ต้องมี header `apikey` (REST/Auth/Storage) หรือ `Authorization: Bearer`
+(Functions) ไม่งั้น Envoy ตอบ 401
+
+### เปิด Studio (หน้าเว็บ Supabase)
+
+เปิดเบราว์เซอร์ไป `http://172.16.0.132:13000` — ต่อ container ตรง ไม่ผ่าน nginx
+
+ใช้ได้ครบเหมือนบนเว็บ: Table Editor, SQL Editor, Auth users, Storage
+
+> ⚠️ Studio ที่ port นี้ **ไม่มี basic auth** (auth อยู่ที่ Envoy ซึ่งเราไม่ได้ผ่าน)
+> ใครเข้าถึง 172.16.0.132:13000 ได้ = admin เต็มสิทธิ์บน DB
+> ให้จำกัดด้วย firewall ตามด้านล่าง
+
 ## Firewall
 
-เปิดแค่ `18080` และ `54329`/`54330` (ถ้าต้องต่อ DB จากเครื่องอื่น) — port อื่นไม่ได้ publish
+| port | เปิดให้ใคร |
+|---|---|
+| `18080` (API) | เครื่องที่รันหน้าบ้าน / ทั้ง LAN |
+| `13000` (Studio) | **จำกัดเฉพาะ IP ของคุณ** — ไม่มี auth |
+| `54329` / `54330` (Postgres) | เฉพาะเครื่องที่ต้องต่อ DB |
+
+ตัวอย่าง (ufw):
+```sh
+sudo ufw allow 18080/tcp
+sudo ufw allow from <your-ip> to any port 13000 proto tcp
+sudo ufw allow from <your-ip> to any port 54329 proto tcp
+```
+
+port อื่นไม่ได้ publish (Envoy อยู่ที่ 127.0.0.1 เท่านั้น)
 
 ## หมายเหตุ
 

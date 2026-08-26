@@ -1,0 +1,7 @@
+# Local override for 172.16.0.132
+# Reverse proxy (host nginx :18080) fronts the API only.
+# Studio is published directly so the dashboard does not go through the proxy.
+services:
+  studio:
+    ports:
+      - 13000:3000/tcp
